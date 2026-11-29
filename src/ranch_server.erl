@@ -357,11 +357,10 @@ sync_max_conns(_Extra) ->
 proxy_opts(Opts) ->
 	maps:with([trusted_proxies, logger], Opts).
 
-%% Acceptors divide their id by this count. Supervisors are not
-%% resized when num_acceptors changes, so the stored options must
-%% contain the count they were started with. A map that omits the
-%% key keeps the stored count. Before the key was stored, that
-%% count was num_acceptors.
+%% The next listener restart creates this many supervisors.
+%% Changing num_acceptors does not change the count. A map
+%% that omits the key keeps the stored count. Before the key
+%% was stored, that count was num_acceptors.
 ensure_num_conns_sups(Opts) ->
 	Opts#{num_conns_sups => num_conns_sups(Opts)}.
 

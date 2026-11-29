@@ -21,8 +21,8 @@
 -record(state, {
 	ref :: ranch:ref(),
 	%% Id of the connection supervisor this acceptor uses.
-	%% It is fixed at start from num_conns_sups. The count
-	%% in ranch_server shrinks while one supervisor is down.
+	%% It is fixed at start. The list in ranch_server
+	%% shrinks while one supervisor is down.
 	slot :: pos_integer(),
 	lsocket :: inet:socket(),
 	transport :: module(),
@@ -46,9 +46,15 @@ init(Ref, AcceptorId, LSocket, Transport, Logger) ->
 	proc_lib:set_label({ranch_acceptor, Ref, AcceptorId}),
 	%% The id is fixed here. ranch_server drops the row while
 	%% a supervisor is down, so length/1 would pick another id.
-	TransOpts = ranch_server:get_transport_options(Ref),
-	NumAcceptors = maps:get(num_acceptors, TransOpts, 10),
-	NumConnsSups = maps:get(num_conns_sups, TransOpts, NumAcceptors),
+	%% which_children reports restarting while that supervisor
+	%% is down, and undefined for an id that was never started.
+	%% 2.4.0 rewrites the stats counters from the options.
+	ListenerSup = ranch_server:get_listener_sup(Ref),
+	{_, ConnsSupSup, _, _} = lists:keyfind(ranch_conns_sup_sup, 1,
+		supervisor:which_children(ListenerSup)),
+	NumConnsSups = length([Id ||
+		{Id, Child, _, _} <- supervisor:which_children(ConnsSupSup),
+		is_pid(Child) orelse Child =:= restarting]),
 	Slot = (AcceptorId rem NumConnsSups) + 1,
 	{Slot, ConnsSup} = lists:keyfind(Slot, 1,
 		ranch_server:get_connections_sups(Ref)),
