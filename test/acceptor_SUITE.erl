@@ -161,6 +161,8 @@ groups() ->
 		supervisor_conns_sup_crash_keep_connection,
 		supervisor_acceptor_restart_keeps_slot,
 		supervisor_num_acceptors_keeps_conns_sups,
+		supervisor_num_conns_sups_waits_for_restart,
+		supervisor_started_conns_sups_count,
 		supervisor_embedded_ranch_server_crash,
 		supervisor_protocol_start_link_crash,
 		supervisor_server_recover_state,
@@ -2772,19 +2774,20 @@ supervisor_acceptor_restart_keeps_slot(_) ->
 	{1, ConnsSup1} = lists:keyfind(1, 1, ConnsSups),
 	{4, ConnsSup4} = lists:keyfind(4, 1, ConnsSups),
 	{4, Acceptor4} = lists:keyfind(4, 1, do_acceptor_ids(AcceptorsSup)),
-	%% Hold the restart so the row stays missing while the
-	%% acceptor starts.
-	ok = sys:suspend(ConnsSupSup),
-	try
+	%% Hold the restart so the row stays missing. The acceptor
+	%% asks this supervisor, so it continues when the supervisor
+	%% resumes.
+	NewAcceptor4 = try
+		ok = sys:suspend(ConnsSupSup),
 		exit(ConnsSup4, kill),
 		ok = do_wait_conns_sup_id_gone(Name, 4, 50),
 		exit(Acceptor4, kill),
-		NewAcceptor4 = do_wait_new_acceptor(AcceptorsSup, 4, Acceptor4, 50),
-		%% start_link returns before init monitors.
-		ok = do_wait_acceptors_monitor([NewAcceptor4], ConnsSup1, 1, 50)
+		do_wait_new_acceptor(AcceptorsSup, 4, Acceptor4, 50)
 	after
 		ok = sys:resume(ConnsSupSup)
 	end,
+	%% start_link returns before init monitors.
+	ok = do_wait_acceptors_monitor([NewAcceptor4], ConnsSup1, 1, 50),
 	ok = ranch:stop_listener(Name).
 
 supervisor_num_acceptors_keeps_conns_sups(_) ->
@@ -2816,6 +2819,71 @@ supervisor_num_acceptors_keeps_conns_sups(_) ->
 		num_conns_sups => 2
 	}),
 	#{num_conns_sups := 2} = ranch:get_transport_options(Name),
+	ok = ranch:stop_listener(Name).
+
+supervisor_num_conns_sups_waits_for_restart(_) ->
+	doc("A changed num_conns_sups is not used until the listener restarts."),
+	Name = ?FUNCTION_NAME,
+	{ok, ListenerSup} = ranch:start_listener(Name,
+		ranch_tcp, #{num_acceptors => 4, num_conns_sups => 4},
+		echo_protocol, []),
+	%% The stored options move. The supervisors do not.
+	ok = ranch:set_transport_options(Name, #{
+		num_acceptors => 8,
+		num_conns_sups => 8
+	}),
+	#{num_conns_sups := 8, num_acceptors := 8} =
+		ranch:get_transport_options(Name),
+	4 = length(ranch_server:get_connections_sups(Name)),
+	AcceptorsSup = do_get_acceptors_sup(ListenerSup),
+	{4, Acceptor4} = lists:keyfind(4, 1, do_acceptor_ids(AcceptorsSup)),
+	exit(Acceptor4, kill),
+	NewAcceptor4 = do_wait_new_acceptor(AcceptorsSup, 4, Acceptor4, 50),
+	%% (4 rem 4) + 1 = 1. Count 8 would select 5, which was not started.
+	[{1, ConnsSup1}|_] = lists:sort(ranch_server:get_connections_sups(Name)),
+	ok = do_wait_acceptors_monitor([NewAcceptor4], ConnsSup1, 1, 50),
+	%% Suspend and resume restarts every acceptor. The supervisors
+	%% are still the original four, two acceptors each.
+	ok = ranch:suspend_listener(Name),
+	ok = ranch:resume_listener(Name),
+	8 = length(ranch:procs(Name, acceptors)),
+	[{1, S1}, {2, S2}, {3, S3}, {4, S4}] =
+		lists:sort(ranch_server:get_connections_sups(Name)),
+	Acceptors = ranch:procs(Name, acceptors),
+	ok = do_wait_acceptors_monitor(Acceptors, S1, 2, 50),
+	ok = do_wait_acceptors_monitor(Acceptors, S2, 2, 50),
+	ok = do_wait_acceptors_monitor(Acceptors, S3, 2, 50),
+	ok = do_wait_acceptors_monitor(Acceptors, S4, 2, 50),
+	ok = ranch:stop_listener(Name).
+
+supervisor_started_conns_sups_count(_) ->
+	doc("Acceptor slots follow the supervisors that were started."),
+	Name = ?FUNCTION_NAME,
+	{ok, ListenerSup} = ranch:start_listener(Name,
+		ranch_tcp, #{num_acceptors => 4, num_conns_sups => 4},
+		echo_protocol, []),
+	%% 2.4.0 rewrites the counters from the options and adds the
+	%% extra supervisor ids without starting them.
+	ok = ranch:set_transport_options(Name, #{
+		num_acceptors => 8,
+		num_conns_sups => 8
+	}),
+	ok = ranch_server:set_stats_counters(Name, counters:new(16, [])),
+	{_, ConnsSupSup, _, _} = lists:keyfind(ranch_conns_sup_sup, 1,
+		supervisor:which_children(ListenerSup)),
+	ok = sys:suspend(ConnsSupSup),
+	ok = sys:change_code(ConnsSupSup, ranch_conns_sup_sup, undefined, []),
+	ok = sys:resume(ConnsSupSup),
+	Children = supervisor:which_children(ConnsSupSup),
+	4 = length([Id || {Id, Pid, _, _} <- Children, is_pid(Pid)]),
+	4 = length([Id || {Id, undefined, _, _} <- Children]),
+	AcceptorsSup = do_get_acceptors_sup(ListenerSup),
+	{4, Acceptor4} = lists:keyfind(4, 1, do_acceptor_ids(AcceptorsSup)),
+	exit(Acceptor4, kill),
+	NewAcceptor4 = do_wait_new_acceptor(AcceptorsSup, 4, Acceptor4, 50),
+	%% (4 rem 4) + 1 = 1. Count 8 would select 5, which was not started.
+	[{1, ConnsSup1}|_] = lists:sort(ranch_server:get_connections_sups(Name)),
+	ok = do_wait_acceptors_monitor([NewAcceptor4], ConnsSup1, 1, 50),
 	ok = ranch:stop_listener(Name).
 
 supervisor_conns_sup_crash(_) ->
