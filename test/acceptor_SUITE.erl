@@ -2345,7 +2345,7 @@ do_supervisor_n_acceptors_m_conns_sups(NumAcceptors, NumConnsSups) ->
 	AcceptorIds = [AcceptorId ||
 		{{acceptor, _, AcceptorId}, _, worker, _} <- supervisor:which_children(AcceptorsSup)],
 	NumAcceptors = length(AcceptorIds),
-	AcceptorConnsSups0 = [ranch_server:get_connections_sup(Name, AcceptorId) ||
+	AcceptorConnsSups0 = [do_get_connections_sup(Name, AcceptorId) ||
 		AcceptorId <- AcceptorIds],
 	AcceptorConnsSups1 = lists:usort(AcceptorConnsSups0),
 	if
@@ -2993,6 +2993,12 @@ supervisor_conns_sup_crash_keep_connection(_) ->
 	{ok, <<"TCP Ranch is working!">>} = gen_tcp:recv(Socket, 21, 1000),
 	ok = gen_tcp:close(Socket),
 	ok = ranch:stop_listener(Name).
+
+do_get_connections_sup(Ref, Id) ->
+	ConnsSups = ranch_server:get_connections_sups(Ref),
+	NConnsSups = length(ConnsSups),
+	{_, Pid} = lists:keyfind((Id rem NConnsSups) + 1, 1, ConnsSups),
+	Pid.
 
 do_acceptor_ids(AcceptorsSup) ->
 	[{Id, Pid} || {{acceptor, _, Id}, Pid, _, _} <-
