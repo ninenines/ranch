@@ -23,7 +23,6 @@
 -export([cleanup_listener_opts/1]).
 -export([cleanup_connections_sups/1]).
 -export([set_connections_sup/3]).
--export([get_connections_sup/2]).
 -export([get_connections_sups/1]).
 -export([get_connections_sups/0]).
 -export([set_listener_sup/2]).
@@ -84,10 +83,8 @@ cleanup_listener_opts(Ref) ->
 	_ = ets:delete(?TAB, {listener_embedded, Ref}),
 	%% We also remove the pid of the connection supervisors.
 	%% Depending on the timing, they might already have been deleted
-	%% when we handled the monitor DOWN message. However, in some
-	%% cases when calling stop_listener followed by get_connections_sup,
-	%% we could end up with the pid still being returned, when we
-	%% expected a crash (because the listener was stopped).
+	%% when we handled the monitor DOWN message. A lookup after
+	%% stop_listener must not return that pid.
 	%% Deleting it explicitly here removes any possible confusion.
 	_ = ets:select_delete(?TAB, [conns_sup_ms(Ref, [true])]),
 	_ = ets:delete(?TAB, {stats_counters, Ref}),
@@ -104,13 +101,6 @@ cleanup_connections_sups(Ref) ->
 -spec set_connections_sup(ranch:ref(), non_neg_integer(), pid()) -> ok.
 set_connections_sup(Ref, Id, Pid) ->
 	gen_server:call(?MODULE, {set_connections_sup, Ref, Id, Pid}).
-
--spec get_connections_sup(ranch:ref(), pos_integer()) -> pid().
-get_connections_sup(Ref, Id) ->
-	ConnsSups = get_connections_sups(Ref),
-	NConnsSups = length(ConnsSups),
-	{_, Pid} = lists:keyfind((Id rem NConnsSups) + 1, 1, ConnsSups),
-	Pid.
 
 -spec get_connections_sups(ranch:ref()) -> [{pos_integer(), pid()}].
 get_connections_sups(Ref) ->
