@@ -1,0 +1,87 @@
+[appendix]
+== Migrating from Ranch 2.4 to 2.5
+
+Ranch 2.5 changes the TLS renegotiation default and
+tightens PROXY protocol parsing. It also fixes acceptor
+recovery and how listener options survive a restart.
+
+Ranch 2.5 is tested with Erlang/OTP 27.0 onward.
+
+=== Features added
+
+* The `client_renegotiation` TLS option now defaults
+  to `false` when starting listeners as renegotiation
+  is considered unsafe.
+
+* Various defense-in-depth improvements.
+
+=== PROXY protocol bugs fixed
+
+* Version 1 IPv6 addresses containing `%` (zone info)
+  are now rejected.
+
+* Version 1 port is now parsed strictly.
+
+* Version 2 UNIX address parsing and building was
+  improved.
+
+* Version 2 SSL TLV `verified` is now forced to
+  `false` when neither `cert_conn` nor `cert_sess`
+  are set. `cn` and `client_cert` are omitted
+  in that case.
+
+* Version 2 SSL TLV too short are now properly
+  rejected instead of being kept as unknown TLVs.
+
+* Duplicate version 2 CRC32C TLVs are now rejected.
+
+* Unknown version 2 TLVs are now kept only up to
+  1024 bytes total.
+
+=== Other bugs fixed
+
+* `ranch:set_max_connections/2`,
+  `ranch:set_transport_options/2` and
+  `ranch:set_protocol_options/2` return
+  `{error, not_found}` after the listener has stopped.
+  They no longer leave rows that the next
+  `ranch:start_listener/5` would keep.
+
+* `ranch:set_max_connections/2` now copies the
+  value into the transport options. The updated
+  `max_connections` now survives supervisor restarts.
+
+* `num_conns_sups` is now explicitly set into the
+  transport options, even when not configured. It
+  no longer implicitly change when `num_acceptors`
+  change.
+
+* Transport and protocol options are no longer part
+  of the supervisor specification of a listener started with
+  `ranch:start_listener/5`. A restart uses the options
+  stored for that listener, including later changes.
+  `ranch:stop_listener/1` deletes them.
+
+* Upgrading `ranch_conns_sup_sup` no longer overwrites
+  connection counters.
+
+* An acceptor monitors its connection supervisor. When
+  that supervisor crashes, the acceptor attaches to
+  the replacement instead of waiting on the dead
+  process.
+
+* An acceptor exits when `Transport:accept/2` returns
+  `{error, einval}`, as it does for `{error, closed}`.
+  The socket backend returns `einval` once the listen
+  socket process has stopped. The acceptors supervisor
+  can then listen again.
+
+* `{error, system_limit}` from `Transport:accept/2`
+  is logged, and the acceptor waits before accepting
+  again, as it does for `emfile` and `enfile`.
+
+* `ranch:procs/2` and `ranch:remove_connection/1,2`
+  ignore a connection supervisor that is not a pid.
+  During a supervisor upgrade that child can be
+  `undefined`. Sending `remove_connection` to it
+  crashed the caller.
