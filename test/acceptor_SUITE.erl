@@ -1051,10 +1051,15 @@ misc_listen_error(_) ->
 		{Name, #{msg := {Format, Args}}} ->
 			FormattedMsg = lists:flatten(io_lib:format(Format, Args)),
 			NormalizedMsg = re:replace(FormattedMsg, "\\s", "", [global, {return, list}]),
-			"FailedtostartRanchlistenermisc_listen_error"
-			"inranch_listen_error_transport:listen(#{num_conns_sups=>10,socket_opts=>[]})"
-			"forreason{ranch_listen_error_transport,listen_error}"
-			"(Therewasanerrorinranch_listen_error_transport:listen_error)" = NormalizedMsg
+			%% The order in which map keys are printed is not fixed,
+			%% so format the expected transport options the same way.
+			FormattedOpts = lists:flatten(io_lib:format("~p",
+				[#{num_conns_sups => 10, socket_opts => []}])),
+			NormalizedOpts = re:replace(FormattedOpts, "\\s", "", [global, {return, list}]),
+			NormalizedMsg = "FailedtostartRanchlistenermisc_listen_error"
+				"inranch_listen_error_transport:listen(" ++ NormalizedOpts ++ ")"
+				"forreason{ranch_listen_error_transport,listen_error}"
+				"(Therewasanerrorinranch_listen_error_transport:listen_error)"
 	after 1000 ->
 		error(timeout)
 	end,
