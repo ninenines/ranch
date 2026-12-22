@@ -93,6 +93,41 @@ infinity_trap_exit(_) ->
 	false = is_process_alive(SpawnPid),
 	ok.
 
+infinity_closed_connections(_) ->
+	doc("Shutdown Ranch listener while connections are closing. The 'EXIT' "
+		"messages of connections that closed after the connection supervisor "
+		"was told to shut down must not stay in its mailbox."),
+	Name = ?FUNCTION_NAME,
+	{ok, ListenerSup} = ranch:start_listener(Name,
+		ranch_tcp, #{num_acceptors => 1, shutdown => infinity},
+		trap_exit_protocol, []),
+	Port = ranch:get_port(Name),
+	[Conn|Conns] = [do_connect(Port) || _ <- lists:seq(1, 10)],
+	{_, ConnsSupSup, _, _} = lists:keyfind(ranch_conns_sup_sup, 1,
+		supervisor:which_children(ListenerSup)),
+	[{_, ConnsSup, _, _}] = supervisor:which_children(ConnsSupSup),
+	10 = length(do_get_conn_pids(ConnsSupSup)),
+	%% Suspend the connection supervisor so that the shutdown signal
+	%% is in its mailbox before the 'EXIT' messages of 9 connections.
+	true = erlang:suspend_process(ConnsSup),
+	{StopPid, StopRef} = spawn_monitor(fun() -> ok = ranch:stop_listener(Name) end),
+	ok = do_wait_message_queue_len(ConnsSup, 1),
+	_ = [ok = gen_tcp:close(C) || C <- Conns],
+	ok = do_wait_message_queue_len(ConnsSup, 10),
+	true = erlang:resume_process(ConnsSup),
+	%% The remaining connection ignores the exit signal.
+	ok = do_wait_message_queue_len(ConnsSup, 0),
+	true = is_process_alive(ConnsSup),
+	ok = gen_tcp:close(Conn),
+	receive
+		{'DOWN', StopRef, process, StopPid, Reason} ->
+			normal = Reason
+	after 5000 ->
+		error(timeout)
+	end,
+	false = is_process_alive(ListenerSup),
+	ok.
+
 timeout(_) ->
 	doc("Shutdown Ranch listener with shutdown option set to 500ms."),
 	Name = ?FUNCTION_NAME,
@@ -150,7 +185,25 @@ do_get_conn_pids(ConnsSupSup) ->
 	[ConnPid || {_, ConnPid, _, _} <- ConnChildren].
 
 do_connect_and_ping(Port) ->
+	_ = do_connect(Port),
+	ok.
+
+do_connect(Port) ->
 	{ok, Conn} = gen_tcp:connect("localhost", Port, [binary, {active, false}, {packet, raw}]),
 	ok = gen_tcp:send(Conn, <<"PING">>),
 	{ok, <<"PING">>} = gen_tcp:recv(Conn, 4, 1000),
-	ok.
+	Conn.
+
+do_wait_message_queue_len(Pid, Len) ->
+	do_wait_message_queue_len(Pid, Len, 100).
+
+do_wait_message_queue_len(Pid, Len, Retries) ->
+	case process_info(Pid, message_queue_len) of
+		{message_queue_len, Len} ->
+			ok;
+		_ when Retries > 0 ->
+			receive after 50 -> ok end,
+			do_wait_message_queue_len(Pid, Len, Retries - 1);
+		Info ->
+			error({message_queue_len, Len, Info})
+	end.

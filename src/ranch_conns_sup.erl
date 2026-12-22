@@ -468,6 +468,10 @@ wait_children(NbChildren) ->
 				removed -> wait_children(NbChildren - 1);
 				_ -> wait_children(NbChildren)
 			end;
+		%% Drop 'EXIT' messages received before we unlinked. They would
+		%% otherwise be scanned again for every 'DOWN' message.
+		{'EXIT', _, _} ->
+			wait_children(NbChildren);
 		kill ->
 			Active = get_keys(active),
 			_ = [exit(P, kill) || P <- Active],
