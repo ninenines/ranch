@@ -46,10 +46,10 @@ endef
 
 include erlang.mk
 
-# Don't run the havoc test suite by default.
+# Don't run the stampede and performance test suites by default.
 
 ifndef FULL
-CT_SUITES := $(filter-out stampede,$(CT_SUITES))
+CT_SUITES := $(filter-out stampede perf,$(CT_SUITES))
 endif
 
 # Compile options.
