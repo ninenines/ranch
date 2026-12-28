@@ -1048,13 +1048,11 @@ misc_listen_error(_) ->
 		ranch_listen_error_transport, #{},
 		echo_protocol, []),
 	receive
-		{Name, #{msg := {Format, Args}}} ->
-			FormattedMsg = lists:flatten(io_lib:format(Format, Args)),
-			NormalizedMsg = re:replace(FormattedMsg, "\\s", "", [global, {return, list}]),
-			"FailedtostartRanchlistenermisc_listen_error"
-			"inranch_listen_error_transport:listen(#{num_conns_sups=>10,socket_opts=>[]})"
-			"forreason{ranch_listen_error_transport,listen_error}"
-			"(Therewasanerrorinranch_listen_error_transport:listen_error)" = NormalizedMsg
+		{Name, #{msg := {_, [Name, ranch_listen_error_transport,
+				#{num_conns_sups := 10, socket_opts := []},
+				Reason = {ranch_listen_error_transport, listen_error},
+				Error]}}} ->
+			Error = ranch_listen_error_transport:format_error(Reason)
 	after 1000 ->
 		error(timeout)
 	end,
