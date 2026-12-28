@@ -36,6 +36,9 @@ alarm_hold() -> 1000.
 %% Replacements while the listener is full.
 replacements() -> 10000.
 
+%% Connections already exited when the supervisor is told to stop.
+shutdown_conns() -> 10000.
+
 %% Repetitions of the 1 MiB file.
 sends() -> 256.
 
@@ -54,6 +57,7 @@ groups() ->
 			proxy_v1, proxy_v2, proxy_v2_cert,
 			proxy_tlvs, proxy_crc32c, proxy_v1_trusted,
 			remove,
+			shutdown_closed,
 			sendfile, sendfile_loop
 		]},
 		{tcp_acceptors, [], [churn_10]},
@@ -85,7 +89,7 @@ end_per_group(_Name, _Config) ->
 %% measure, and they warm their own socket.
 init_per_testcase(Test, Config)
 		when Test =:= proxy_v2_cert; Test =:= proxy_v1_trusted;
-			Test =:= proxy_then_tls ->
+			Test =:= proxy_then_tls; Test =:= shutdown_closed ->
 	flush_ready(),
 	[{transport, transport(config(group, Config))}|Config];
 %% A new listen port per case. TIME_WAIT is per 4-tuple, so sockets
@@ -108,7 +112,7 @@ init_per_testcase(_Test, Config) ->
 
 end_per_testcase(Test, _Config)
 		when Test =:= proxy_v2_cert; Test =:= proxy_v1_trusted;
-			Test =:= proxy_then_tls ->
+			Test =:= proxy_then_tls; Test =:= shutdown_closed ->
 	ok;
 end_per_testcase(_Test, Config) ->
 	ok = ranch:stop_listener(config(ref, Config)).
@@ -272,6 +276,66 @@ proxy_v1_trusted(Config) ->
 remove(Config) ->
 	doc("Handshake, remove_connection, then close."),
 	do_churn(remove, Config, 1, conns(), remove).
+
+%% Tests: shutdown.
+
+shutdown_closed(Config) ->
+	doc("Stop the listener after every connection has exited."),
+	Ref = {?MODULE, shutdown_closed},
+	N = shutdown_conns(),
+	Opts = listener_opts(tcp, (listen_base())#{
+		max_connections => N,
+		shutdown => infinity
+	}),
+	{ok, _} = ranch:start_listener(Ref, ranch_tcp, Opts, perf_protocol, #{}),
+	try
+		ok = ranch:set_protocol_options(Ref, #{mode => hold, owner => self()}),
+		Held = open_hold(ranch:get_port(Ref), N),
+		flush_ready(),
+		[{_, ConnsSup}] = ranch_server:get_connections_sups(Ref),
+		%% The shutdown signal has to be queued before the exits,
+		%% or the normal loop consumes them one by one.
+		true = erlang:suspend_process(ConnsSup),
+		try
+			{StopPid, StopRef} = spawn_monitor(fun() ->
+				ok = ranch:stop_listener(Ref)
+			end),
+			ok = wait_shutdown_queued(ConnsSup),
+			Mons = [monitor(process, Pid) || {Pid, _} <- Held],
+			_ = [begin
+				exit(Pid, kill),
+				_ = gen_tcp:close(Sock)
+			end || {Pid, Sock} <- Held],
+			_ = [receive
+				{'DOWN', Mon, process, _, _} ->
+					ok
+			after 5000 ->
+				error(timeout)
+			end || Mon <- Mons],
+			{Time, ok} = timer:tc(fun() ->
+				true = erlang:resume_process(ConnsSup),
+				receive
+					{'DOWN', StopRef, process, StopPid, normal} ->
+						ok
+				after 120000 ->
+					error(timeout)
+				end
+			end),
+			do_log("~32s: ~8bµs", [do_label(Config, shutdown_closed), Time])
+		after
+			%% A failure before resume leaves the supervisor suspended.
+			%% stop_listener is already waiting on it, and its shutdown
+			%% is infinity, so resume before the outer cleanup.
+			case process_info(ConnsSup, status) of
+				{status, suspended} ->
+					true = erlang:resume_process(ConnsSup);
+				_ ->
+					ok
+			end
+		end
+	after
+		_ = ranch:stop_listener(Ref)
+	end.
 
 %% Tests: sendfile.
 
@@ -500,6 +564,20 @@ recv_all(_, 0) ->
 recv_all(Sock, Left) ->
 	{ok, Data} = gen_tcp:recv(Sock, 0, 30000),
 	recv_all(Sock, Left - byte_size(Data)).
+
+wait_shutdown_queued(Pid) ->
+	wait_shutdown_queued(Pid, 100).
+
+wait_shutdown_queued(_, 0) ->
+	error(timeout);
+wait_shutdown_queued(Pid, N) ->
+	case process_info(Pid, messages) of
+		{messages, [{'EXIT', _, shutdown}|_]} ->
+			ok;
+		_ ->
+			receive after 50 -> ok end,
+			wait_shutdown_queued(Pid, N - 1)
+	end.
 
 stop_connections(Ref) ->
 	flush_ready(),
