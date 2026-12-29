@@ -99,8 +99,9 @@ listen_error(Ref, Transport, TransOpts0, Reason, Logger) ->
 	SocketOpts = hide_socket_opts(SocketOpts0),
 	TransOpts = TransOpts0#{socket_opts => SocketOpts},
 	ranch:log(error,
-		"Failed to start Ranch listener ~p in ~p:listen(~0p) for reason ~p (~s)~n",
-		[Ref, Transport, TransOpts, Reason, format_error(Transport, Reason)], Logger),
+		"Failed to start Ranch listener ~p in ~p:listen(~ts) for reason ~ts (~ts)~n",
+		[Ref, Transport, format_term(TransOpts), format_term(Reason),
+			limit_text(format_error(Transport, Reason))], Logger),
 	exit({listen_error, Ref, Reason}).
 
 hide_socket_opts([]) ->
@@ -144,5 +145,16 @@ format_error(Transport, Reason) ->
 		true ->
 			Transport:format_error(Reason);
 		false ->
-			lists:flatten(io_lib:format("~0p", [Reason]))
+			format_term(Reason)
 	end.
+
+%% The description is already text. ~ts keeps a long
+%% description inside chars_limit without quoting it.
+limit_text(Text) ->
+	io_lib:format("~ts", [Text], [{chars_limit, 4096}]).
+
+%% ~0P keeps printable strings. Depth -1 prints a normal
+%% term in full. chars_limit keeps a large term from
+%% being formatted in full by the logger.
+format_term(Term) ->
+	io_lib:format("~0P", [Term, -1], [{chars_limit, 4096}]).

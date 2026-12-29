@@ -151,16 +151,16 @@ loop(State=#state{parent=Parent, ref=Ref, id=Id, conn_type=ConnType,
 					To ! self(),
 					ranch:log(error,
 						"Ranch listener ~p connection process start failure; "
-						"~p:start_link/3 returned: ~0p~n",
-						[Ref, Protocol, Ret], Logger),
+						"~p:start_link/3 returned: ~ts~n",
+						[Ref, Protocol, format_term(Ret)], Logger),
 					Transport:close(Socket),
 					loop(State, CurConns, NbChildren, Sleepers)
 			catch Class:Reason ->
 				To ! self(),
 				ranch:log(error,
 					"Ranch listener ~p connection process start failure; "
-					"~p:start_link/3 crashed with reason: ~p:~0p~n",
-					[Ref, Protocol, Class, Reason], Logger),
+					"~p:start_link/3 crashed with reason: ~ts:~ts~n",
+					[Ref, Protocol, format_term(Class), format_term(Reason)], Logger),
 				Transport:close(Socket),
 				loop(State, CurConns, NbChildren, Sleepers)
 			end;
@@ -262,8 +262,8 @@ loop(State=#state{parent=Parent, ref=Ref, id=Id, conn_type=ConnType,
 			loop(State, CurConns, NbChildren, Sleepers);
 		Msg ->
 			ranch:log(error,
-				"Ranch listener ~p received unexpected message ~p~n",
-				[Ref, Msg], Logger),
+				"Ranch listener ~p received unexpected message ~ts~n",
+				[Ref, format_term(Msg)], Logger),
 			loop(State, CurConns, NbChildren, Sleepers)
 	end.
 
@@ -492,8 +492,6 @@ system_terminate(Reason, _, _, {State, _, NbChildren, _}) ->
 system_code_change(Misc, _, _, _) ->
 	{ok, Misc}.
 
-%% We use ~0p here instead of ~w because the latter doesn't
-%% support printable strings.
 report_error(_, _, _, _, normal) ->
 	ok;
 report_error(_, _, _, _, shutdown) ->
@@ -503,5 +501,11 @@ report_error(_, _, _, _, {shutdown, _}) ->
 report_error(Logger, Ref, Protocol, Pid, Reason) ->
 	ranch:log(error,
 		"Ranch listener ~p had connection process started with "
-		"~p:start_link/3 at ~p exit with reason: ~0p~n",
-		[Ref, Protocol, Pid, Reason], Logger).
+		"~p:start_link/3 at ~p exit with reason: ~ts~n",
+		[Ref, Protocol, Pid, format_term(Reason)], Logger).
+
+%% ~0P keeps printable strings. Depth -1 prints a normal
+%% term in full. chars_limit keeps a large term from
+%% being formatted in full by the logger.
+format_term(Term) ->
+	io_lib:format("~0P", [Term, -1], [{chars_limit, 4096}]).

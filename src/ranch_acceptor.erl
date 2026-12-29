@@ -116,8 +116,8 @@ flush(State=#state{logger=Logger, conns_sup=ConnsSup, monitor_ref=MonitorRef},
 			flush(State, {error, Reason});
 		Msg ->
 			ranch:log(warning,
-				"Ranch acceptor received unexpected message: ~p~n",
-				[Msg], Logger),
+				"Ranch acceptor received unexpected message: ~ts~n",
+				[format_term(Msg)], Logger),
 			flush(State, Res)
 	after 0 ->
 		case Res of
@@ -154,3 +154,9 @@ maybe_update_conns_sup(State=#state{ref=Ref, slot=Slot,
 			receive after 100 -> ok end,
 			maybe_update_conns_sup(State, Reason, N - 1)
 	end.
+
+%% ~0P keeps printable strings. Depth -1 prints a normal
+%% term in full. chars_limit keeps a large term from
+%% being formatted in full by the logger.
+format_term(Term) ->
+	io_lib:format("~0P", [Term, -1], [{chars_limit, 4096}]).
