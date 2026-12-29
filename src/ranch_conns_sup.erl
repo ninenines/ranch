@@ -172,6 +172,8 @@ loop(State=#state{parent=Parent, ref=Ref, id=Id, conn_type=ConnType,
 			case put(Pid, removed) of
 				active when Sleepers =:= [] ->
 					loop(State, CurConns - 1, NbChildren, Sleepers);
+				active when CurConns > MaxConns ->
+					loop(State, CurConns - 1, NbChildren, Sleepers);
 				active ->
 					[To|Sleepers2] = Sleepers,
 					To ! self(),

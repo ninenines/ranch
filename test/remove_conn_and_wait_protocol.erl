@@ -18,6 +18,10 @@ init(Ref, MaybeRemove, Timeout, To) ->
 			remove_connection(Ref, To);
 		false ->
 			ok;
+		later ->
+			receive remove ->
+				remove_connection(Ref, To)
+			end;
 		N ->
 			[remove_connection(Ref, To) || _ <- lists:seq(1, N)]
 	end,

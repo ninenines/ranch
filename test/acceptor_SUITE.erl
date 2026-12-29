@@ -44,6 +44,7 @@ groups() ->
 		tcp_max_connections_infinity,
 		tcp_remove_connections,
 		tcp_remove_connections_acceptor_wakeup,
+		tcp_remove_connection_above_max,
 		tcp_set_max_connections,
 		tcp_set_max_connections_clean,
 		tcp_getopts_capability,
@@ -64,6 +65,7 @@ groups() ->
 		tcp_max_connections_infinity,
 		tcp_remove_connections,
 		tcp_remove_connections_acceptor_wakeup,
+		tcp_remove_connection_above_max,
 		tcp_set_max_connections,
 		tcp_set_max_connections_clean,
 		tcp_getopts_capability,
@@ -2103,6 +2105,28 @@ tcp_remove_connections_acceptor_wakeup(Config) ->
 	ok = ranch:wait_for_connections(Name, '>=', 2, 100),
 	ok = gen_tcp:send(Socket1, <<"bye">>),
 	ok = gen_tcp:send(Socket2, <<"bye">>),
+	ok = ranch:stop_listener(Name).
+
+tcp_remove_connection_above_max(Config) ->
+	doc("Removing a connection does not resume accept while above max_connections."),
+	Name = ?FUNCTION_NAME,
+	SockOpts = config(socket_opts, Config),
+	{ok, _} = ranch:start_listener(Name,
+		ranch_tcp, #{max_connections => 1, num_acceptors => 1, socket_opts => SockOpts},
+		remove_conn_and_wait_protocol, [{remove, later, infinity}]),
+	Port = ranch:get_port(Name),
+	ConnectOptions = [binary, {active, false}],
+	{ok, Socket1} = gen_tcp:connect("localhost", Port, ConnectOptions),
+	ok = ranch:wait_for_connections(Name, '==', 1, 50),
+	{ok, Socket2} = gen_tcp:connect("localhost", Port, ConnectOptions),
+	ok = ranch:set_max_connections(Name, 0),
+	[Conn] = ranch:procs(Name, connections),
+	Conn ! remove,
+	receive after 300 -> ok end,
+	0 = ranch_server:count_connections(Name),
+	[Conn] = ranch:procs(Name, connections),
+	ok = gen_tcp:close(Socket1),
+	ok = gen_tcp:close(Socket2),
 	ok = ranch:stop_listener(Name).
 
 tcp_set_max_connections(Config) ->
