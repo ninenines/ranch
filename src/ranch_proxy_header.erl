@@ -799,8 +799,20 @@ parse_ssl_tlv(<<TLVType, TLVLen:16, TLVValue:TLVLen/binary, Rest/bits>>, Len, In
 	case ssl_subtype(TLVType) of
 		undefined ->
 			{error, 'Invalid TLV subtype for PP2_TYPE_SSL in PROXY protocol binary header. (PP 2.2)'};
-		Type ->
-			parse_ssl_tlv(Rest, Len - TLVLen - 3, Info#{Type => maybe_copy_binary(TLVValue)})
+		%% A certificate is not a name and may be tens of kilobytes.
+		client_cert ->
+			parse_ssl_tlv(Rest, Len - TLVLen - 3,
+				Info#{client_cert => maybe_copy_binary(TLVValue)});
+		%% 64 UTF-8 characters.
+		cn when TLVLen =< 256 ->
+			parse_ssl_tlv(Rest, Len - TLVLen - 3,
+				Info#{cn => maybe_copy_binary(TLVValue)});
+		%% version, cipher, sig_alg, key_alg, group, sig_scheme.
+		Type when TLVLen =< 128 ->
+			parse_ssl_tlv(Rest, Len - TLVLen - 3,
+				Info#{Type => maybe_copy_binary(TLVValue)});
+		_ ->
+			{error, 'Invalid TLV length in the PROXY protocol binary header. (PP 2.2)'}
 	end;
 %% Invalid TLV length.
 parse_ssl_tlv(_, _, _) ->
@@ -1006,13 +1018,13 @@ ssl_tlv(#{ssl := Info=#{client := Client0, verified := Verify0}}) ->
 		false -> 1
 	end,
 	TLVs = [
-		binary_tlv(Info, version, 16#21),
-		presented_tlv(Info, Client0, cn, 16#22),
-		binary_tlv(Info, cipher, 16#23),
-		binary_tlv(Info, sig_alg, 16#24),
-		binary_tlv(Info, key_alg, 16#25),
-		binary_tlv(Info, group, 16#26),
-		binary_tlv(Info, sig_scheme, 16#27),
+		name_tlv(Info, version, 16#21, 128),
+		presented_name_tlv(Info, Client0, cn, 16#22, 256),
+		name_tlv(Info, cipher, 16#23, 128),
+		name_tlv(Info, sig_alg, 16#24, 128),
+		name_tlv(Info, key_alg, 16#25, 128),
+		name_tlv(Info, group, 16#26, 128),
+		name_tlv(Info, sig_scheme, 16#27, 128),
 		presented_tlv(Info, Client0, client_cert, 16#28)
 	],
 	Len = iolist_size(TLVs) + 5,
@@ -1025,6 +1037,27 @@ presented_tlv(Info, Client, Key, Type) ->
 		true ->
 			binary_tlv(Info, Key, Type);
 		false ->
+			<<>>
+	end.
+
+presented_name_tlv(Info, Client, Key, Type, Max) ->
+	case cert_presented(Client) of
+		true ->
+			name_tlv(Info, Key, Type, Max);
+		false ->
+			<<>>
+	end.
+
+%% US-ASCII names are at most 128 bytes. cn is at most 256.
+%% client_cert is not a name.
+name_tlv(Info, Key, Type, Max) ->
+	case Info of
+		#{Key := Bin} when byte_size(Bin) =< Max ->
+			Len = byte_size(Bin),
+			<<Type, Len:16, Bin/binary>>;
+		#{Key := _} ->
+			error(badarg);
+		_ ->
 			<<>>
 	end.
 
@@ -1299,6 +1332,50 @@ ssl_client_cert_header(Client, Verify) ->
 		1:16, 443:16,
 		16#20, 13:16, Client, Verify:32,
 		16#28, 5:16, 16#30, 16#03, 1, 2, 3
+	>>.
+
+ssl_name_len_test() ->
+	Common = #{
+		version => 2,
+		command => proxy,
+		transport_family => ipv4,
+		transport_protocol => stream,
+		src_address => {127, 0, 0, 1},
+		src_port => 1,
+		dest_address => {10, 0, 0, 1},
+		dest_port => 443
+	},
+	Client = #{client => [ssl, cert_conn], verified => true},
+	Exact = binary:copy(<<$a>>, 128),
+	Over = binary:copy(<<$b>>, 129),
+	Names = [version, cipher, sig_alg, key_alg, group, sig_scheme],
+	_ = [begin
+		Info = Common#{ssl => Client#{Key => Exact}},
+		{ok, Info, <<>>} = parse(iolist_to_binary(header(Info)))
+	end || Key <- Names],
+	CN = binary:copy(<<$c>>, 256),
+	CNInfo = Common#{ssl => Client#{cn => CN}},
+	{ok, CNInfo, <<>>} = parse(iolist_to_binary(header(CNInfo))),
+	_ = [{error, _} = parse(ssl_name_header(Type, Over))
+		|| Type <- [16#21, 16#23, 16#24, 16#25, 16#26, 16#27]],
+	{error, _} = parse(ssl_name_header(16#22, binary:copy(<<$d>>, 257))),
+	_ = [?assertError(badarg, header(Common#{ssl => Client#{Key => Over}}))
+		|| Key <- Names],
+	?assertError(badarg, header(Common#{ssl => Client#{cn => binary:copy(<<$d>>, 257)}})),
+	%% A certificate is not a name. 129 bytes still parse.
+	Cert = Common#{ssl => Client#{client_cert => Over}},
+	{ok, Cert, <<>>} = parse(iolist_to_binary(header(Cert))),
+	ok.
+
+ssl_name_header(Type, Value) ->
+	N = byte_size(Value),
+	<<
+		"\r\n\r\n\0\r\nQUIT\n",
+		16#21, 16#11, (23 + N):16,
+		127, 0, 0, 1, 10, 0, 0, 1,
+		1:16, 443:16,
+		16#20, (8 + N):16, 16#03, 0:32,
+		Type, N:16, Value/binary
 	>>.
 
 v2_tlvs_test() ->
