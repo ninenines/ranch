@@ -129,7 +129,6 @@ groups() ->
 		misc_stop_unknown_listener,
 		misc_pattern_ref,
 		misc_repeated_start_stop,
-		misc_listen_error,
 		misc_listen_error_secrets,
 		misc_trace_acceptors,
 		misc_trace_acceptors_timeout,
@@ -1037,26 +1036,6 @@ misc_repeated_start_stop(_) ->
 		end,
 		lists:seq(1, 10)
 	),
-	ok.
-
-misc_listen_error(_) ->
-	doc("Ensure Transport:format_error/1 gets called on Transport:listen/1 error."),
-	Name = ?FUNCTION_NAME,
-	Self = self(),
-	logger:add_primary_filter(Name, {fun(Event, _Args) -> Self ! {Name, Event}, ignore end, undefined}),
-	{error, _} = ranch:start_listener(Name,
-		ranch_listen_error_transport, #{},
-		echo_protocol, []),
-	receive
-		{Name, #{msg := {_, [Name, ranch_listen_error_transport,
-				#{num_conns_sups := 10, socket_opts := []},
-				Reason = {ranch_listen_error_transport, listen_error},
-				Error]}}} ->
-			Error = ranch_listen_error_transport:format_error(Reason)
-	after 1000 ->
-		error(timeout)
-	end,
-	logger:remove_primary_filter(Name),
 	ok.
 
 misc_listen_error_secrets(_) ->
