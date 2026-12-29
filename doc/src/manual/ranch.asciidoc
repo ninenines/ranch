@@ -207,6 +207,12 @@ Number of listen sockets to open for this listener.
 Must be less than or equal to `num_acceptors`.
 A value above 1 requires `{reuseport, true}`.
 A local socket (`{local, _}`) accepts only 1.
++
+With `ranch_ssl`, each listen socket has its own
+anti-replay filter. A shared `stateless_tickets_seed`
+makes session tickets valid on every socket, so the
+same 0-RTT ClientHello can be accepted once per
+socket when `anti_replay` and early data are enabled.
 
 post_listen_callback (fun(_ListenSock) -> ok end)::
 
